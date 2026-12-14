@@ -1,56 +1,79 @@
-# LGTM Windows (preview)
+# LGTM Windows - hardened read-only preview
 
-This is a **native Windows preview companion** maintained inside a fork of [kunkka19xx/lgtm](https://github.com/kunkka19xx/lgtm). The original Zig source is preserved. **This is not a complete port of the upstream TUI**.
+This is a **native Windows x64 read-only companion** inside a fork of [kunkka19xx/lgtm](https://github.com/kunkka19xx/lgtm). It is **not** feature-equivalent to the original Zig TUI. The upstream Zig source remains in this fork, but its non-Windows publishing workflows have been removed here.
 
-## Download
+## Scope and security posture
 
-On this repository's **Actions** tab, open the latest successful **Windows native preview** run and download the `lgtm-windows-x64` artifact. Unzip `lgtm.exe`. The workflow builds and smoke-tests on a Windows runner. Alternatively, build it from source.
+- Read-only commands: `diff`, `status`, `risk`, and `watch [seconds]`, plus an interactive terminal view.
+- **No arbitrary Git passthrough**, no built-in `push`, `clone`, `commit`, `checkout`, update hooks, remote transfers, downloads, telemetry, or application network client.
+- Runs Git for Windows as a subprocess with a 30-second limit, 8-MiB stdout cap, constrained Git environment, and execution-relevant configuration overrides.
+- Disables external diff commands and Git textconv; sanitizes untrusted output before writing to the terminal.
+- Source uses only the Go standard library; Go **1.27.5** is used for the build, with networked module resolution disabled.
+- All GitHub Actions used by the Windows workflow are pinned to commit SHA. Builds include SHA-256 and a GitHub artifact provenance attestation.
 
-Requires **Windows 10/11 (x64)** and **Git for Windows**. Does **not** require WSL2, Zig, Python, Node or an Internet connection at runtime.
+This is defense-in-depth, **not a security certification**. Do not run it with elevated privileges or against untrusted repositories on sensitive workstations. Git for Windows and the host OS must be trusted, patched, and configured by the organization.
 
-## Using Git Bash
+## Download the binary
 
-1. Place `lgtm.exe` in a local folder (e.g. `C:\Tools\lgtm`). Scan and check the SHA-256 before copying it to isolated workstations.
-2. Add that folder to your Windows PATH or use a full path. In Git Bash, `/c/Tools/lgtm/lgtm.exe --version`.
-3. Open a local Git repository using Git Bash: `cd /c/work/my-project`.
-4. Run `lgtm.exe`, `lgtm.exe diff`, `lgtm.exe status`, `lgtm.exe risk`, or `lgtm.exe watch 2`.
+1. Open the [Windows build workflow](https://github.com/dungTudonghoa/lgtm-windows/actions/workflows/windows-native.yml).
+2. Select a **successful push-to-main run** after security hardening.
+3. Download the artifact **`lgtm-windows-x64-secure`**, unzip `lgtm.exe`, `SHA256SUMS.txt`, and `BUILD-INFO.txt`.
+4. On an Internet-connected trusted staging machine, verify provenance with the GitHub CLI:
 
-Interactive mode uses **line commands followed by Enter**: `n` next, `p` previous, `a` all files, `/term` highlight, `r` refresh, `s` status, `q` quit. This avoids needing POSIX terminal raw-mode emulation. ANSI colors work best in Git Bash/Windows Terminal.
+   ```powershell
+   gh attestation verify .\lgtm.exe -R dungTudonghoa/lgtm-windows
+   Get-FileHash .\lgtm.exe -Algorithm SHA256
+   ```
 
-Other `lgtm <git arguments>` are passed directly to `git` (without a shell). Use `lgtm.exe -C PATH diff` to specify a repository directory.
+5. Compare the SHA-256 with `SHA256SUMS.txt`, and separately record the trusted hash. **A hash in the same archive only checks consistency, not authenticity**.
+6. Scan the archive and extracted `.exe` on the staging PC with an approved, up-to-date malware scanner before putting them on USB.
 
-## What works in preview
+## Run in Git Bash on an isolated Windows host
 
-- Read tracked, staged, unstaged, and untracked text changes; select changed files and view colored diffs.
-- Refresh interactively or use periodic `watch` mode.
-- Basic test-risk heuristic: reports deleted test files and warns when source files change with no test-file changes.
-- Git command passthrough, build to a single `lgtm.exe`.
+Requires Windows 10/11 x64 and an approved, patched **Git for Windows** installation. WSL, Zig, Python, Node, Go, and Internet access are **not** required at runtime.
 
-## Not yet implemented
+Put the verified executable in a local non-writable-by-untrusted-users directory, such as `C:\Tools\lgtm\`. In Git Bash:
 
-- Upstream's full vim-motion TUI, inline comment anchors, tmux/agent handoff, snapshots, forge integration, OSC 52 clipboard support and feature parity.
-- Automatic antivirus/security verification; the risk command is **not** a malware scan.
-
-## Building from source
-
-Go 1.22+ needed **only on the build machine**:
-
-```sh
-cd windows
-go test ./...
-GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o lgtm.exe ./cmd/lgtm
+```bash
+/c/Tools/lgtm/lgtm.exe --version
+cd /c/work/trusted-project
+/c/Tools/lgtm/lgtm.exe diff
+/c/Tools/lgtm/lgtm.exe status
+/c/Tools/lgtm/lgtm.exe risk
+/c/Tools/lgtm/lgtm.exe
 ```
 
-On Windows PowerShell, use `go build -o lgtm.exe ./cmd/lgtm` from `windows`.
+Interactive view accepts a command **followed by Enter**: `n` next file, `p` previous, `a` all, `/word` search, `r` refresh, `s` status, `q` quit.
 
-## Offline/USB checklist
+Attempting `lgtm.exe push` or extra flags such as `lgtm.exe diff --ext-diff` exits with code 2.
 
-- Download source from a known commit and a successful CI artifact; ideally verify checksums from an independently trusted channel.
-- Scan with updated Windows Defender or an approved malware scanner on a staging PC.
-- Disable AutoPlay and keep USB dedicated to transfers.
-- On Windows: `Get-FileHash .\lgtm.exe -Algorithm SHA256`; compare with the SHA-256 from the build artifact.
-- Do not execute untrusted scripts and do not assume a matching checksum makes code safe.
+## Build from source (on a separate trusted build host)
 
-## License / attribution
+Requires Go **1.27.5**. This module has **no third-party Go dependencies**:
 
-The upstream repository is Apache-2.0 licensed. The new `windows/` preview implementation is also Apache-2.0 licensed. Upstream project: kunkka19xx/lgtm.
+```bash
+cd windows
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off go test ./...
+GOTOOLCHAIN=local GOPROXY=off GOSUMDB=off GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -o lgtm.exe ./cmd/lgtm
+```
+
+The build workflow itself runs on a Windows runner, performs tests and `go vet`, and provides the attested output. A matching checksum does not guarantee the source code is safe.
+
+## Security checklist for USB transfer
+
+See [the dedicated air-gap transfer checklist](docs/OFFLINE-WINDOWS-TRANSFER.md). At minimum:
+
+- Stage/download on a trusted and fully patched machine, verify build attestation while online, and record the checksum.
+- Scan using an up-to-date antivirus tool and an approved USB transfer workflow.
+- Disable Windows AutoPlay; use a dedicated USB, preferably one with a physical write-protect switch.
+- Re-check the hash after copying to the Windows target and scan with the local endpoint-protection solution.
+- Copy to the local disk before execution; run only as a standard user.
+- Do not carry sensitive projects, credential files, SSH keys or user secrets through public GitHub.
+
+## Limitations
+
+This preview is not a complete port of upstream `lgtm`. No vim-motion TUI, agent/tmux handoff, inline comment anchors, snapshots or GitHub integration are implemented. `risk` is a limited test-change heuristic, **not** antivirus. Git itself can potentially interact with host-level helpers under unusual configurations; use controlled projects and endpoints.
+
+## License
+
+Apache-2.0. The upstream repository is [kunkka19xx/lgtm](https://github.com/kunkka19xx/lgtm).
