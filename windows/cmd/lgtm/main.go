@@ -22,10 +22,13 @@ const version="0.1.0-preview"
 type runner struct{ dir string }
 func (r runner) git(args ...string)([]byte,error){
  c:=exec.Command("git",args...);c.Dir=r.dir
- b,e:=c.CombinedOutput()
- if e!=nil{return nil,fmt.Errorf("git %v: %w: %s",args,e,strings.TrimSpace(string(b)))}
- if len(b)>16<<20{return nil,fmt.Errorf("git output exceeds 16 MiB")}
- return b,nil
+ var stdout,stderr bytes.Buffer
+ c.Stdout=&stdout
+ c.Stderr=&stderr
+ e:=c.Run()
+ if e!=nil{return nil,fmt.Errorf("git %v: %w: %s",args,e,strings.TrimSpace(stderr.String()))}
+ if stdout.Len()>16<<20{return nil,fmt.Errorf("git output exceeds 16 MiB")}
+ return stdout.Bytes(),nil
 }
 func (r runner) root()(string,error){b,e:=r.git("rev-parse","--show-toplevel");return strings.TrimSpace(string(b)),e}
 func (r runner) head()bool{_,e:=r.git("rev-parse","--verify","HEAD");return e==nil}
