@@ -55,11 +55,11 @@ jobs:
           Add-Content -Path (Join-Path $tmp 'demo.go') -Value "// change"
           $exe = Join-Path $PWD 'windows/dist/lgtm.exe'
           $diff = & $exe -C $tmp diff
-          if ($LASTEXITCODE -ne 0 -or $diff -notmatch 'change') { throw 'Native diff smoke test failed' }
+          if ($LASTEXITCODE -ne 0 -or ($diff -join "`n") -notmatch 'change') { throw 'Native diff smoke test failed' }
           $status = & $exe -C $tmp status
-          if ($LASTEXITCODE -ne 0 -or $status -notmatch 'demo.go') { throw 'Native status smoke test failed' }
+          if ($LASTEXITCODE -ne 0 -or ($status -join "`n") -notmatch 'demo.go') { throw 'Native status smoke test failed' }
           $risk = & $exe -C $tmp risk
-          if ($LASTEXITCODE -ne 0 -or $risk -notmatch 'INFO') { throw 'Native risk smoke test failed' }
+          if ($LASTEXITCODE -ne 0 -or ($risk -join "`n") -notmatch 'INFO') { throw 'Native risk smoke test failed' }
           Write-Output 'Windows native smoke test passed'
       - name: SHA-256 and artifact
         working-directory: windows
