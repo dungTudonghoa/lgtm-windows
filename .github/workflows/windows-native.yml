@@ -1,8 +1,8 @@
-name: Windows native preview
+name: Windows read-only secure preview
 
 on:
   push:
-    branches: [main]
+    branches: [main, security/offline-readonly]
     paths:
       - 'windows/**'
       - '.github/workflows/windows-native.yml'
@@ -11,64 +11,104 @@ on:
     paths:
       - 'windows/**'
       - '.github/workflows/windows-native.yml'
+      - 'README-WINDOWS.md'
   workflow_dispatch:
 
 permissions:
   contents: read
+  id-token: write
+  attestations: write
+
+concurrency:
+  group: windows-secure-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build-test:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: windows/go.mod
-          cache-dependency-path: windows/go.mod
-      - name: Unit tests
-        working-directory: windows
-        run: go test ./...
-      - name: Build Windows x64
-        working-directory: windows
+    runs-on: windows-2022
+    timeout-minutes: 20
+    defaults:
+      run:
         shell: pwsh
+    env:
+      GOTOOLCHAIN: local
+      GOPROXY: "off"
+      GOSUMDB: "off"
+    steps:
+      - name: Checkout pinned
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install supported Go
+        uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Verify toolchain
+        run: |
+          $version = go version
+          Write-Output $version
+          if ($version -notmatch 'go1\.27\.5 windows/amd64') { throw 'Unexpected Go toolchain' }
+      - name: Unit and security regression tests
+        working-directory: windows
+        run: |
+          go test -count=1 ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Static checks
+        working-directory: windows
+        run: |
+          go vet ./...
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build native x64 without external modules
+        working-directory: windows
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           $env:GOOS = 'windows'
           $env:GOARCH = 'amd64'
           $env:CGO_ENABLED = '0'
-          go build -trimpath -ldflags="-s -w" -o dist/lgtm.exe ./cmd/lgtm
+          go build -trimpath -buildvcs=true -ldflags="-s -w" -o dist/lgtm.exe ./cmd/lgtm
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & ./dist/lgtm.exe --version
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Native Windows smoke test
-        shell: pwsh
+          go version -m ./dist/lgtm.exe | Set-Content -Encoding utf8 ./dist/BUILD-INFO.txt
+      - name: Native Windows security smoke tests
         run: |
           $ErrorActionPreference = 'Stop'
-          $tmp = Join-Path $env:RUNNER_TEMP 'lgtm-preview-repo'
+          $tmp = Join-Path $env:RUNNER_TEMP 'lgtm-secure-test-repo'
           New-Item -ItemType Directory -Force $tmp | Out-Null
           git -C $tmp init -q
-          git -C $tmp config user.email tester@example.com
           git -C $tmp config user.name "CI Tester"
-          Set-Content -Path (Join-Path $tmp 'demo.go') -Value "package demo"
+          git -C $tmp config user.email "tester@example.com"
+          Set-Content (Join-Path $tmp 'demo.go') -Value "package demo"
           git -C $tmp add .
           git -C $tmp commit -qm baseline
-          Add-Content -Path (Join-Path $tmp 'demo.go') -Value "// change"
+          Add-Content (Join-Path $tmp 'demo.go') -Value "// safe-change"
           $exe = Join-Path $PWD 'windows/dist/lgtm.exe'
           $diff = & $exe -C $tmp diff
-          if ($LASTEXITCODE -ne 0 -or ($diff -join "`n") -notmatch 'change') { throw 'Native diff smoke test failed' }
+          if ($LASTEXITCODE -ne 0 -or ($diff -join "`n") -notmatch 'safe-change') { throw 'diff failed' }
           $status = & $exe -C $tmp status
-          if ($LASTEXITCODE -ne 0 -or ($status -join "`n") -notmatch 'demo.go') { throw 'Native status smoke test failed' }
+          if ($LASTEXITCODE -ne 0 -or ($status -join "`n") -notmatch 'demo.go') { throw 'status failed' }
           $risk = & $exe -C $tmp risk
-          if ($LASTEXITCODE -ne 0 -or ($risk -join "`n") -notmatch 'INFO') { throw 'Native risk smoke test failed' }
-          Write-Output 'Windows native smoke test passed'
-      - name: SHA-256 and artifact
+          if ($LASTEXITCODE -ne 0 -or ($risk -join "`n") -notmatch 'INFO') { throw 'risk failed' }
+          & $exe -C $tmp push origin main
+          if ($LASTEXITCODE -ne 2) { throw 'unsafe passthrough was not blocked' }
+          Write-Output "Native Windows read-only smoke tests passed"
+      - name: SHA-256 manifest
         working-directory: windows
-        shell: pwsh
         run: |
-          $hash = (Get-FileHash dist/lgtm.exe -Algorithm SHA256).Hash.ToLower()
-          Set-Content -Path dist/SHA256SUMS.txt -Value "$hash  lgtm.exe"
-      - uses: actions/upload-artifact@v4
+          $hash = (Get-FileHash ./dist/lgtm.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          Set-Content -Encoding ascii ./dist/SHA256SUMS.txt -Value "$hash  lgtm.exe"
+          Write-Output "lgtm.exe SHA256: $hash"
+      - name: Attest binary build provenance
+        if: github.event_name != 'pull_request'
+        uses: actions/attest-build-provenance@977bb373ede98d70efdf65b84cb5f73e068dcc2a # v3.0.0
         with:
-          name: lgtm-windows-x64
+          subject-path: windows/dist/lgtm.exe
+      - name: Publish verified build archive
+        if: github.event_name != 'pull_request'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: lgtm-windows-x64-secure
           path: windows/dist/
           if-no-files-found: error
+          retention-days: 30
