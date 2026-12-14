@@ -93,6 +93,7 @@ jobs:
           & $exe -C $tmp push origin main
           if ($LASTEXITCODE -ne 2) { throw 'unsafe passthrough was not blocked' }
           Write-Output "Native Windows read-only smoke tests passed"
+          exit 0 # Reset the deliberate blocked-command nonzero exit after assertion
       - name: SHA-256 manifest
         working-directory: windows
         run: |
